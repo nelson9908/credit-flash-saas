@@ -1,0 +1,64 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: credit_flash_postgres
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - credit_flash_pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - credit_flash_net
+
+  datacredito-mock:
+    build:
+      context: ./datacredito-mock
+      dockerfile: Dockerfile
+    container_name: credit_flash_datacredito
+    restart: unless-stopped
+    ports:
+      - "${DATACREDITO_PORT:-8006}:8006"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8006/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    networks:
+      - credit_flash_net
+
+  analyst-ui:
+    build:
+      context: ./analyst-ui
+      dockerfile: Dockerfile
+    container_name: credit_flash_analyst_ui
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      N8N_DECISION_WEBHOOK_URL: ${N8N_DECISION_WEBHOOK_URL}
+    ports:
+      - "${ANALYST_UI_PORT:-8502}:8502"
+    networks:
+      - credit_flash_net
+
+volumes:
+  credit_flash_pgdata:
+
+networks:
+  credit_flash_net:
+    name: credit_flash_net
+    driver: bridge

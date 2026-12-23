@@ -1,0 +1,52 @@
+{
+  "name": "Credit Flash - 02 Human Decision Closure",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "credit-flash-human-decision",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-human",
+      "name": "Webhook Decision Analista",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "credit-flash-human-decision"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated AS (\n  UPDATE credit_applications\n  SET status = '{{ $json.body.decision }}',\n      reviewer_name = '{{ $json.body.reviewer_name.replace(/'/g, \"''\") }}',\n      reviewer_notes = '{{ $json.body.reviewer_notes.replace(/'/g, \"''\") }}',\n      reviewed_at = CURRENT_TIMESTAMP,\n      updated_at = CURRENT_TIMESTAMP\n  WHERE id = '{{ $json.body.application_id }}'::uuid\n  RETURNING id, status, reviewer_name, reviewer_notes\n)\nINSERT INTO audit_logs (application_id, actor, action, details)\nSELECT\n  id,\n  'analyst:' || reviewer_name,\n  'HUMAN_' || status,\n  jsonb_build_object('notes', reviewer_notes, 'mode', 'n8n_webhook')\nFROM updated\nRETURNING application_id, action, details;",
+        "options": {}
+      },
+      "id": "node-pg-update",
+      "name": "Actualizar Estado y Auditar",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [520, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, application_id: $json.application_id, action: $json.action }) }}",
+        "options": {}
+      },
+      "id": "node-respond-human",
+      "name": "Confirmar a Streamlit",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [800, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Decision Analista": {
+      "main": [[{ "node": "Actualizar Estado y Auditar", "type": "main", "index": 0 }]]
+    },
+    "Actualizar Estado y Auditar": {
+      "main": [[{ "node": "Confirmar a Streamlit", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

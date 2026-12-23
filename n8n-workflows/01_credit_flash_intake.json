@@ -1,0 +1,116 @@
+{
+  "name": "Credit Flash - 01 Intake & AI Risk Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "credit-flash-apply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-intake",
+      "name": "Webhook Solicitud Omnicanal",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "credit-flash-apply"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-4o-mini', temperature: 0, response_format: { type: 'json_object' }, messages: [ { role: 'system', content: 'Eres un extractor determinista de solicitudes de credito. Devuelve UNICAMENTE un JSON valido con estas claves exactas: applicant_name (string), document_id (string solo digitos), monthly_income (number en COP), requested_amount (number en COP), channel (string). Si falta channel usa web_form.' }, { role: 'user', content: $json.body.message || JSON.stringify($json.body) } ] }) }}",
+        "options": {}
+      },
+      "id": "node-llm-extract",
+      "name": "LLM Extraccion Determinista (Temp 0)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawContent = $input.first().json.choices[0].message.content;\nconst extracted = JSON.parse(rawContent);\nconst webhookBody = $('Webhook Solicitud Omnicanal').first().json.body;\n\nreturn [{\n  json: {\n    channel: webhookBody.channel || extracted.channel || 'web_form',\n    raw_input: webhookBody.message || JSON.stringify(webhookBody),\n    applicant_name: extracted.applicant_name || 'Solicitante',\n    document_id: String(extracted.document_id).replace(/\\D/g, ''),\n    monthly_income: Number(extracted.monthly_income),\n    requested_amount: Number(extracted.requested_amount),\n    extracted_json: extracted\n  }\n}];"
+      },
+      "id": "node-parse-llm",
+      "name": "Normalizar JSON Extraido",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://credit_flash_datacredito:8006/api/v1/credit-score",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ document_id: $json.document_id, monthly_income: $json.monthly_income, requested_amount: $json.requested_amount }) }}",
+        "options": {}
+      },
+      "id": "node-datacredito",
+      "name": "Consultar Datacredito Mock",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const app = $('Normalizar JSON Extraido').first().json;\nconst bureau = $input.first().json;\n\nlet status = 'HUMAN_REVIEW';\nlet reason = 'Caso gris: requiere validacion de analista de credito.';\n\nif (bureau.has_active_mora || bureau.credit_score < 500 || app.requested_amount > bureau.max_borrowing_capacity * 1.5) {\n  status = 'AUTO_REJECTED';\n  reason = bureau.has_active_mora\n    ? 'Rechazo automatico: mora activa reportada en buro.'\n    : 'Rechazo automatico: puntaje insuficiente o monto excede ampliamente la capacidad.';\n} else if (bureau.credit_score >= 750 && !bureau.has_active_mora && app.requested_amount <= bureau.max_borrowing_capacity) {\n  status = 'AUTO_APPROVED';\n  reason = 'Aprobacion automatica: perfil prime sin mora y dentro de capacidad de endeudamiento.';\n}\n\nreturn [{\n  json: {\n    ...app,\n    bureau_reference_id: bureau.reference_id,\n    bureau_score: bureau.credit_score,\n    bureau_has_mora: bureau.has_active_mora,\n    bureau_max_capacity: bureau.max_borrowing_capacity,\n    bureau_raw_response: bureau,\n    status,\n    decision_reason: reason,\n    execution_id: $execution.id\n  }\n}];"
+      },
+      "id": "node-rules-engine",
+      "name": "Semaforo de Decision (Reglas)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1180, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inserted AS (\n  INSERT INTO credit_applications (\n    channel, applicant_name, document_id, declared_income, requested_amount,\n    raw_input, extracted_json, bureau_reference_id, bureau_score,\n    bureau_has_mora, bureau_max_capacity, bureau_raw_response,\n    status, decision_reason, n8n_execution_id\n  )\n  VALUES (\n    '{{ $json.channel }}',\n    '{{ $json.applicant_name.replace(/'/g, \"''\") }}',\n    '{{ $json.document_id }}',\n    {{ $json.monthly_income }},\n    {{ $json.requested_amount }},\n    '{{ $json.raw_input.replace(/'/g, \"''\") }}',\n    '{{ JSON.stringify($json.extracted_json).replace(/'/g, \"''\") }}'::jsonb,\n    '{{ $json.bureau_reference_id }}',\n    {{ $json.bureau_score }},\n    {{ $json.bureau_has_mora }},\n    {{ $json.bureau_max_capacity }},\n    '{{ JSON.stringify($json.bureau_raw_response).replace(/'/g, \"''\") }}'::jsonb,\n    '{{ $json.status }}',\n    '{{ $json.decision_reason.replace(/'/g, \"''\") }}',\n    '{{ $json.execution_id }}'\n  )\n  RETURNING id, status, decision_reason, bureau_score\n)\nINSERT INTO audit_logs (application_id, actor, action, details)\nSELECT\n  id,\n  'n8n:rules_engine',\n  status,\n  jsonb_build_object('reason', decision_reason, 'score', bureau_score)\nFROM inserted\nRETURNING application_id, action AS status, details;",
+        "options": {}
+      },
+      "id": "node-pg-insert",
+      "name": "Guardar Solicitud y Audit Trail",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1420, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ application_id: $json.application_id, status: $json.status, details: $json.details }) }}",
+        "options": {}
+      },
+      "id": "node-respond",
+      "name": "Responder al Cliente",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1660, 300]
+    }
+  ],
+  "connections": {
+    "Webhook Solicitud Omnicanal": {
+      "main": [[{ "node": "LLM Extraccion Determinista (Temp 0)", "type": "main", "index": 0 }]]
+    },
+    "LLM Extraccion Determinista (Temp 0)": {
+      "main": [[{ "node": "Normalizar JSON Extraido", "type": "main", "index": 0 }]]
+    },
+    "Normalizar JSON Extraido": {
+      "main": [[{ "node": "Consultar Datacredito Mock", "type": "main", "index": 0 }]]
+    },
+    "Consultar Datacredito Mock": {
+      "main": [[{ "node": "Semaforo de Decision (Reglas)", "type": "main", "index": 0 }]]
+    },
+    "Semaforo de Decision (Reglas)": {
+      "main": [[{ "node": "Guardar Solicitud y Audit Trail", "type": "main", "index": 0 }]]
+    },
+    "Guardar Solicitud y Audit Trail": {
+      "main": [[{ "node": "Responder al Cliente", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}
