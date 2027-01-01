@@ -1,0 +1,76 @@
+{
+  "name": "Credit Flash - 00a Telegram to RabbitMQ",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -128,
+        0
+      ],
+      "id": "fdf58cf1-2162-4b63-b5b7-7a2fbd6c93f2",
+      "name": "Telegram Incoming",
+      "webhookId": "f6dbea76-de6b-4b44-a0ba-41cb7a03513f",
+      "credentials": {
+        "telegramApi": {
+          "id": "r5ecu5pkJyIlKzBK",
+          "name": "Telegram Credit"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "queue": "cola_credito_flash",
+        "sendInputData": false,
+        "message": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.rabbitmq",
+      "typeVersion": 1.1,
+      "position": [
+        128,
+        0
+      ],
+      "id": "530136d8-6505-460c-836a-543475221949",
+      "name": "Publicar en RabbitMQ",
+      "credentials": {
+        "rabbitmq": {
+          "id": "YO4ygoQBUTMNBOZY",
+          "name": "RabbitMQ account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Incoming": {
+      "main": [
+        [
+          {
+            "node": "Publicar en RabbitMQ",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "135a8318-acc6-41c6-8e73-3e1725bc1440",
+  "meta": {
+    "instanceId": "f7708862ed0dc28081b9f4600187c003267b3cf8b75a4e6d48d474ee04240c15"
+  },
+  "nodeGroups": [],
+  "id": "iIMTonTyOJp1V3xf",
+  "tags": []
+}

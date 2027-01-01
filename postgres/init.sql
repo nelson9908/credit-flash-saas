@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS credit_applications (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     channel VARCHAR(50) NOT NULL DEFAULT 'web_form',
+    external_user_id VARCHAR(100),
     applicant_name VARCHAR(150),
     document_id VARCHAR(30) NOT NULL,
     declared_income NUMERIC(15, 2) NOT NULL,

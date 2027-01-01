@@ -1,0 +1,225 @@
+{
+  "name": "Credit Flash - 00 WhatsApp RabbitMQ Adapter",
+  "nodes": [
+    {
+      "parameters": {
+        "queue": "cola_credito_flash",
+        "options": {
+          "parallelMessages": 5
+        }
+      },
+      "type": "n8n-nodes-base.rabbitmqTrigger",
+      "typeVersion": 1,
+      "position": [
+        -576,
+        32
+      ],
+      "id": "a53cefb0-c078-4e69-9136-564beacf237a",
+      "name": "RabbitMQ Trigger",
+      "credentials": {
+        "rabbitmq": {
+          "id": "YO4ygoQBUTMNBOZY",
+          "name": "RabbitMQ account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const raw = $json.content ?? $json;\nconst payload = typeof raw === 'string' ? JSON.parse(raw) : raw;\n\n// Caso 1: Telegram\nif (payload.message && payload.message.chat) {\n  const text = payload.message.text || '';\n  return {\n    channel: 'telegram',\n    is_text: text.trim().length > 0,\n    from: String(payload.message.chat.id),\n    text: text\n  };\n}\n\n// Caso 2: WhatsApp (Meta)\nconst msg = payload?.entry?.[0]?.changes?.[0]?.value?.messages?.[0];\nif (msg) {\n  return {\n    channel: 'whatsapp',\n    is_text: msg.type === 'text',\n    from: String(msg.from || ''),\n    text: msg.text?.body || ''\n  };\n}\n\nreturn { channel: 'unknown', is_text: false, from: '', text: '' };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -352,
+        32
+      ],
+      "id": "4f14ac0c-f4cb-4e15-b340-3af75dd38d42",
+      "name": "Normalizar Payload Meta"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-text",
+              "leftValue": "={{ $json.is_text }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -128,
+        32
+      ],
+      "id": "54c86362-d4ae-4ed0-8f73-6faeb40b61f8",
+      "name": "Es Mensaje de Texto?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://n8n-n8n-1:5678/webhook/credit-flash-apply",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ channel: 'whatsapp', external_user_id: $json.from, message: $json.text }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        112,
+        -32
+      ],
+      "id": "8575a3b8-eb2b-44a9-8046-255864e7b649",
+      "name": "Llamar Motor Credito Flash"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const res = $input.item.json;\nconst from = $('Normalizar Payload Meta').item.json.from;\nconst appId = (res.application_id || '').slice(0, 8);\nconst status = res.status || 'UNKNOWN';\nconst reason = res.details?.reason || '';\n\nlet reply = '';\nif (status === 'AUTO_APPROVED') {\n  reply = `✅ ¡Buenas noticias! Tu solicitud #${appId} fue *APROBADA AUTOMÁTICAMENTE*.\\n\\nMotivo: ${reason}\\nEn breve recibirás las instrucciones de desembolso.`;\n} else if (status === 'AUTO_REJECTED') {\n  reply = `❌ Gracias por aplicar. En este momento tu solicitud #${appId} no pudo ser aprobada.\\n\\nMotivo: ${reason}`;\n} else if (status === 'HUMAN_REVIEW') {\n  reply = `⏳ Recibimos tu solicitud #${appId}. Tu caso pasó a *revisión de un analista de crédito* para validación adicional.\\n\\nTe notificaremos por este mismo chat en cuanto tengamos respuesta.`;\n} else {\n  reply = `⚠️ Recibimos tu mensaje, pero necesitamos tu nombre, cédula, ingresos mensuales y monto solicitado para evaluar tu crédito.`;\n}\n\nreturn { from, reply };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        -32
+      ],
+      "id": "fd44d23e-8b33-4098-adc6-9bd408e6368e",
+      "name": "Formatear Respuesta"
+    },
+    {
+      "parameters": {
+        "operation": "send",
+        "phoneNumberId": "1608523862341122",
+        "recipientPhoneNumber": "={{ $json.from }}",
+        "textBody": "={{ $json.reply }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1.1,
+      "position": [
+        496,
+        -224
+      ],
+      "id": "1a377d0c-15ae-4022-a457-6ea2654be627",
+      "name": "Responder Cliente WhatsApp",
+      "webhookId": "8d6902e7-ddd9-465c-8185-91c0b767b3c3",
+      "credentials": {
+        "whatsAppApi": {
+          "id": "wXG44babF1G6Pqyl",
+          "name": "WhatsApp account"
+        }
+      },
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.from }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        576,
+        -32
+      ],
+      "id": "6ce40938-bdc8-4041-b846-5d28b221aa4a",
+      "name": "Send a text message",
+      "webhookId": "892218cf-73d8-4272-97f0-2536ff667fe9",
+      "credentials": {
+        "telegramApi": {
+          "id": "r5ecu5pkJyIlKzBK",
+          "name": "Telegram Credit"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "RabbitMQ Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalizar Payload Meta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalizar Payload Meta": {
+      "main": [
+        [
+          {
+            "node": "Es Mensaje de Texto?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Es Mensaje de Texto?": {
+      "main": [
+        [
+          {
+            "node": "Llamar Motor Credito Flash",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Llamar Motor Credito Flash": {
+      "main": [
+        [
+          {
+            "node": "Formatear Respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Respuesta": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "ef4a3e7c-3450-4d16-973d-e0450dba3d66",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f7708862ed0dc28081b9f4600187c003267b3cf8b75a4e6d48d474ee04240c15"
+  },
+  "nodeGroups": [],
+  "id": "WjUpy9pXarEKpHWO",
+  "tags": []
+}

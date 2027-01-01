@@ -18,6 +18,26 @@ services:
     networks:
       - credit_flash_net
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: credit_flash_rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-creditflash}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-changeme}
+    ports:
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "${RABBITMQ_MGMT_PORT:-15672}:15672"
+    volumes:
+      - credit_flash_rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - credit_flash_net
+
   datacredito-mock:
     build:
       context: ./datacredito-mock
@@ -40,6 +60,7 @@ services:
       dockerfile: Dockerfile
     container_name: credit_flash_analyst_ui
     restart: unless-stopped
+    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0 --server.headless=true
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,14 +72,23 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       N8N_DECISION_WEBHOOK_URL: ${N8N_DECISION_WEBHOOK_URL}
     ports:
-      - "${ANALYST_UI_PORT:-8502}:8502"
+      - "${ANALYST_UI_PORT:-8502}:8501"
     networks:
       - credit_flash_net
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=credit_flash_net
+      - traefik.http.routers.credit.rule=Host(`credito.flow-ops.cloud`)
+      - traefik.http.routers.credit.entrypoints=websecure
+      - traefik.http.routers.credit.tls=true
+      - traefik.http.routers.credit.tls.certresolver=mytlschallenge
+      - traefik.http.services.credit.loadbalancer.server.port=8501
 
 volumes:
   credit_flash_pgdata:
+  credit_flash_rabbitmq_data:
 
 networks:
   credit_flash_net:
     name: credit_flash_net
-    driver: bridge
+    external: true

@@ -1,0 +1,185 @@
+{
+  "name": "Credit Flash - 02 Human Decision Closure",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "credit-flash-human-decision",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "139e999c-e401-48b9-89e7-c8237c79d0b8",
+      "name": "Webhook Decision Analista",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        288
+      ],
+      "webhookId": "72fd7f91-764a-4cff-9b2c-ec90211db4a4"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH updated AS (\n  UPDATE credit_applications\n  SET\n    status = '{{ $json.body.decision }}',\n    reviewer_name = '{{ ($json.body.reviewer_name || \"Analista\").replace(/'/g, \"''\") }}',\n    reviewer_notes = '{{ ($json.body.reviewer_notes || \"\").replace(/'/g, \"''\") }}',\n    reviewed_at = CURRENT_TIMESTAMP,\n    updated_at = CURRENT_TIMESTAMP\n  WHERE id = '{{ $json.body.application_id }}'::uuid\n  RETURNING id, channel, external_user_id, applicant_name, requested_amount, status, reviewer_name, reviewer_notes\n),\nlogged AS (\n  INSERT INTO audit_logs (application_id, actor, action, details)\n  SELECT\n    id,\n    'analyst:' || reviewer_name,\n    status,\n    jsonb_build_object(\n      'mode', 'n8n_webhook',\n      'notes', reviewer_notes\n    )\n  FROM updated\n)\nSELECT * FROM updated;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -256,
+        288
+      ],
+      "id": "63084816-5550-4095-8d98-1309f6307440",
+      "name": "Actualizar Estado y Audit Trail",
+      "credentials": {
+        "postgres": {
+          "id": "bx73wiBDve41PQ6g",
+          "name": "Postgres_credit"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-external-user-id",
+              "leftValue": "={{ $json.external_user_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -16,
+        288
+      ],
+      "id": "12fd657f-5233-4b38-9543-951d010c8168",
+      "name": "Tiene Chat ID?"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.external_user_id }}",
+        "text": "=Hola {{ $json.applicant_name }}, ya tenemos la respuesta de nuestro analista para tu solicitud de crédito por ${{ Number($json.requested_amount).toLocaleString('es-CO') }}:\n\nEstado: {{ ['APPROVED', 'HUMAN_APPROVED'].includes($json.status) ? '✅ APROBADO' : '❌ RECHAZADO' }}\nObservación: {{ $json.reviewer_notes }}\n\nGracias por confiar en Crédito Flash.",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        192
+      ],
+      "id": "e7d6d0fe-8f5e-42e0-aae2-55c7b0305f1c",
+      "name": "Notificar Cliente Telegram",
+      "webhookId": "dd176d97-10f4-49f7-8e88-a44b57bcb463",
+      "credentials": {
+        "telegramApi": {
+          "id": "r5ecu5pkJyIlKzBK",
+          "name": "Telegram Credit"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, application_id: $node['Actualizar Estado y Audit Trail'].json.id, status: $node['Actualizar Estado y Audit Trail'].json.status, notified: Boolean($node['Actualizar Estado y Audit Trail'].json.external_user_id) }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        288
+      ],
+      "id": "ccd314fe-8715-4d07-93eb-44db02d0a84d",
+      "name": "Responder a Streamlit"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Decision Analista": {
+      "main": [
+        [
+          {
+            "node": "Actualizar Estado y Audit Trail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Actualizar Estado y Audit Trail": {
+      "main": [
+        [
+          {
+            "node": "Tiene Chat ID?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tiene Chat ID?": {
+      "main": [
+        [
+          {
+            "node": "Notificar Cliente Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder a Streamlit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notificar Cliente Telegram": {
+      "main": [
+        [
+          {
+            "node": "Responder a Streamlit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "dae55b69-0348-4491-85c6-9141ba33abdc",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f7708862ed0dc28081b9f4600187c003267b3cf8b75a4e6d48d474ee04240c15"
+  },
+  "nodeGroups": [],
+  "id": "2YVcNgeGCnJ87ZAV",
+  "tags": []
+}
